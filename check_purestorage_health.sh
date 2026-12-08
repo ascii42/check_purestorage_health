@@ -2411,23 +2411,24 @@ if [[ ( -n "${enable_vol}" || -n "${enable_all}" ) && -z "${disable_vol}" ]]; th
 
 		_vt_prov_h=`echo "${_vt_provisioned}" | "${AWK}" '{if($1>=1099511627776) printf "%.2f TiB",$1/1099511627776; else if($1>=1073741824) printf "%.2f GiB",$1/1073741824; else if($1>=1048576) printf "%.2f MiB",$1/1048576; else printf "%d B",$1}'`
 		_vt_phys_h=`echo "${_vt_physical}" | "${AWK}" '{if($1>=1099511627776) printf "%.2f TiB",$1/1099511627776; else if($1>=1073741824) printf "%.2f GiB",$1/1073741824; else if($1>=1048576) printf "%.2f MiB",$1/1048576; else printf "%d B",$1}'`
+		_vt_uniq_h=`echo "${_vt_unique}"   | "${AWK}" '{if($1>=1099511627776) printf "%.2f TiB",$1/1099511627776; else if($1>=1073741824) printf "%.2f GiB",$1/1073741824; else if($1>=1048576) printf "%.2f MiB",$1/1048576; else printf "%d B",$1}'`
 		_vt_snap_h=`echo "${_vt_snapshots}" | "${AWK}" '{if($1>=1099511627776) printf "%.2f TiB",$1/1099511627776; else if($1>=1073741824) printf "%.2f GiB",$1/1073741824; else if($1>=1048576) printf "%.2f MiB",$1/1048576; else printf "%d B",$1}'`
 		_vt_dr_s=`echo "${_vt_dr}" | "${AWK}" '{printf "%.2f:1",$1}'`
-		_vt_pct=`echo "${_vt_physical} ${_vt_provisioned} ${_vt_snapshots}" | "${AWK}" '{if($2>0) printf "%.1f",($1-$3)/$2*100; else print "0"}'`
+		_vt_pct=`echo "${_vt_physical} ${_vt_provisioned}" | "${AWK}" '{if($2>0) printf "%.1f",$1/$2*100; else print "0"}'`
 
 		if [[ -z "${vol_select}" ]]; then
 			_vt_state=`echo "${_vt_pct} ${crit_vol} ${warn_vol}" | "${AWK}" '{if($1+0>=$2+0) print "crit"; else if($1+0>=$3+0) print "warn"; else print "ok"}'`
 			case "${_vt_state}" in
 			crit)
-				pure_output+="${status_crit} - Volumes ${array_name}: ${_vt_count} vol(s) Data ${_vt_pct}% of Provisioned (${_vt_phys_h}/${_vt_prov_h}) Snapshots: ${_vt_snap_h} DR: ${_vt_dr_s}\n"
-				pure_problem_output+="${status_crit} - Volumes ${array_name}: Data ${_vt_pct}% >= ${crit_vol}%\n"
+				pure_output+="${status_crit} - Volumes ${array_name}: ${_vt_count} vol(s) Physical ${_vt_pct}% of Provisioned (${_vt_phys_h}/${_vt_prov_h}) Unique: ${_vt_uniq_h} Snapshots: ${_vt_snap_h} DR: ${_vt_dr_s}\n"
+				pure_problem_output+="${status_crit} - Volumes ${array_name}: Physical ${_vt_pct}% >= ${crit_vol}%\n"
 				;;
 			warn)
-				pure_output+="${status_warn} - Volumes ${array_name}: ${_vt_count} vol(s) Data ${_vt_pct}% of Provisioned (${_vt_phys_h}/${_vt_prov_h}) Snapshots: ${_vt_snap_h} DR: ${_vt_dr_s}\n"
-				pure_problem_output+="${status_warn} - Volumes ${array_name}: Data ${_vt_pct}% >= ${warn_vol}%\n"
+				pure_output+="${status_warn} - Volumes ${array_name}: ${_vt_count} vol(s) Physical ${_vt_pct}% of Provisioned (${_vt_phys_h}/${_vt_prov_h}) Unique: ${_vt_uniq_h} Snapshots: ${_vt_snap_h} DR: ${_vt_dr_s}\n"
+				pure_problem_output+="${status_warn} - Volumes ${array_name}: Physical ${_vt_pct}% >= ${warn_vol}%\n"
 				;;
 			*)
-				pure_output+="${status_ok} - Volumes ${array_name}: ${_vt_count} vol(s) Data: ${_vt_pct}% Provisioned: ${_vt_prov_h} Physical: ${_vt_phys_h} Snapshots: ${_vt_snap_h} DR: ${_vt_dr_s}\n"
+				pure_output+="${status_ok} - Volumes ${array_name}: ${_vt_count} vol(s) Physical: ${_vt_pct}% Provisioned: ${_vt_prov_h} Unique: ${_vt_uniq_h} Snapshots: ${_vt_snap_h} DR: ${_vt_dr_s}\n"
 				;;
 			esac
 
@@ -2437,7 +2438,7 @@ if [[ ( -n "${enable_vol}" || -n "${enable_all}" ) && -z "${disable_vol}" ]]; th
 			pure_perf+=" vol_unique=${_vt_unique}B"
 			pure_perf+=" vol_snapshots=${_vt_snapshots}B"
 			pure_perf+=" vol_data_reduction=${_vt_dr_s}"
-			pure_perf+=" vol_data_pct=${_vt_pct};${warn_vol};${crit_vol};0;100"
+			pure_perf+=" vol_physical_pct=${_vt_pct};${warn_vol};${crit_vol};0;100"
 		fi
 	fi
 
@@ -2477,19 +2478,21 @@ if [[ ( -n "${enable_vol}" || -n "${enable_all}" ) && -z "${disable_vol}" ]]; th
 	# Batch-populate all arrays upfront (one jq call per field, one awk pass per format).
 	# The inner loop then does only array lookups - zero subshell spawns per volume.
 	if [[ -n "${vol_space_buffer}" && ! "${vol_space_buffer}" =~ '"error' ]]; then
-		declare -a _pvol_name _pvol_safe _pvol_prov _pvol_phys _pvol_dr _pvol_snap
-		declare -a _pvol_prov_h _pvol_phys_h _pvol_snap_h _pvol_dr_s _pvol_pct _pvol_state
+		declare -a _pvol_name _pvol_safe _pvol_prov _pvol_phys _pvol_uniq _pvol_dr _pvol_snap
+		declare -a _pvol_prov_h _pvol_phys_h _pvol_uniq_h _pvol_snap_h _pvol_dr_s _pvol_pct _pvol_state
 
 		mapfile -t _pvol_name < <(echo "${vol_space_buffer}" | "${JQ}" --unbuffered -r '.items[] | .name // "unknown"' 2>/dev/null)
 		mapfile -t _pvol_safe < <(printf '%s\n' "${_pvol_name[@]}" | sed 's/[.\/: -]/_/g')
 		mapfile -t _pvol_prov < <(echo "${vol_space_buffer}" | "${JQ}" --unbuffered -r '.items[] | .space.total_provisioned // 0' 2>/dev/null)
 		mapfile -t _pvol_phys < <(echo "${vol_space_buffer}" | "${JQ}" --unbuffered -r '.items[] | .space.total_physical // 0' 2>/dev/null)
+		mapfile -t _pvol_uniq < <(echo "${vol_space_buffer}" | "${JQ}" --unbuffered -r '.items[] | .space.unique // 0' 2>/dev/null)
 		mapfile -t _pvol_dr   < <(echo "${vol_space_buffer}" | "${JQ}" --unbuffered -r '.items[] | .space.data_reduction // 0' 2>/dev/null)
 		mapfile -t _pvol_snap < <(echo "${vol_space_buffer}" | "${JQ}" --unbuffered -r '.items[] | .space.snapshots // 0' 2>/dev/null)
 
 		_size_fmt='{if($1>=1099511627776) printf "%.2f TiB\n",$1/1099511627776; else if($1>=1073741824) printf "%.2f GiB\n",$1/1073741824; else if($1>=1048576) printf "%.2f MiB\n",$1/1048576; else printf "%d B\n",$1}'
 		mapfile -t _pvol_prov_h < <(printf '%s\n' "${_pvol_prov[@]}" | "${AWK}" "${_size_fmt}")
 		mapfile -t _pvol_phys_h < <(printf '%s\n' "${_pvol_phys[@]}" | "${AWK}" "${_size_fmt}")
+		mapfile -t _pvol_uniq_h < <(printf '%s\n' "${_pvol_uniq[@]}" | "${AWK}" "${_size_fmt}")
 		mapfile -t _pvol_snap_h < <(printf '%s\n' "${_pvol_snap[@]}" | "${AWK}" "${_size_fmt}")
 		mapfile -t _pvol_dr_s   < <(printf '%s\n' "${_pvol_dr[@]}"   | "${AWK}" '{printf "%.2f:1\n",$1}')
 		mapfile -t _pvol_pct    < <(paste <(printf '%s\n' "${_pvol_prov[@]}") <(printf '%s\n' "${_pvol_phys[@]}") \
@@ -2531,8 +2534,9 @@ if [[ ( -n "${enable_vol}" || -n "${enable_all}" ) && -z "${disable_vol}" ]]; th
 
 			pure_perf+=" vol_${_vsafe}_provisioned=${_pvol_prov[count]}B"
 			pure_perf+=" vol_${_vsafe}_physical=${_pvol_phys[count]}B"
-			pure_perf+=" vol_${_vsafe}_pct=${_pvol_pct[count]};${warn_vol};${crit_vol};0;100"
+			pure_perf+=" vol_${_vsafe}_unique=${_pvol_uniq[count]}B"
 			pure_perf+=" vol_${_vsafe}_snapshots=${_pvol_snap[count]}B"
+			pure_perf+=" vol_${_vsafe}_pct=${_pvol_pct[count]};${warn_vol};${crit_vol};0;100"
 			if [[ -n "${_pvol_has_perf}" ]]; then
 				pure_perf+=" vol_${_vsafe}_read_iops=${_pvol_riops[count]}"
 				pure_perf+=" vol_${_vsafe}_write_iops=${_pvol_wiops[count]}"
@@ -2545,22 +2549,22 @@ if [[ ( -n "${enable_vol}" || -n "${enable_all}" ) && -z "${disable_vol}" ]]; th
 
 			case "${_pvol_state[count]}" in
 			crit)
-				pure_output+="${status_crit} - Volume ${array_name}/${_vname}: Data ${_pvol_pct[count]}% of Provisioned (${_pvol_phys_h[count]}/${_pvol_prov_h[count]}) Snapshots: ${_pvol_snap_h[count]} DR: ${_pvol_dr_s[count]}${_vs_perf_suffix}\n"
+				pure_output+="${status_crit} - Volume ${array_name}/${_vname}: Data ${_pvol_pct[count]}% of Provisioned (${_pvol_uniq_h[count]}/${_pvol_prov_h[count]}) Physical: ${_pvol_phys_h[count]} Snapshots: ${_pvol_snap_h[count]} DR: ${_pvol_dr_s[count]}${_vs_perf_suffix}\n"
 				pure_problem_output+="${status_crit} - Volume ${array_name}/${_vname}: Data ${_pvol_pct[count]}% >= ${crit_vol}%\n"
 				;;
 			warn)
-				pure_output+="${status_warn} - Volume ${array_name}/${_vname}: Data ${_pvol_pct[count]}% of Provisioned (${_pvol_phys_h[count]}/${_pvol_prov_h[count]}) Snapshots: ${_pvol_snap_h[count]} DR: ${_pvol_dr_s[count]}${_vs_perf_suffix}\n"
+				pure_output+="${status_warn} - Volume ${array_name}/${_vname}: Data ${_pvol_pct[count]}% of Provisioned (${_pvol_uniq_h[count]}/${_pvol_prov_h[count]}) Physical: ${_pvol_phys_h[count]} Snapshots: ${_pvol_snap_h[count]} DR: ${_pvol_dr_s[count]}${_vs_perf_suffix}\n"
 				pure_problem_output+="${status_warn} - Volume ${array_name}/${_vname}: Data ${_pvol_pct[count]}% >= ${warn_vol}%\n"
 				;;
 			*)
 				if [[ -n "${verbose}" || -n "${vol_select}" ]]; then
-					pure_output+="${status_ok} - Volume ${array_name}/${_vname}: Data: ${_pvol_pct[count]}% Provisioned: ${_pvol_prov_h[count]} Physical: ${_pvol_phys_h[count]} Snapshots: ${_pvol_snap_h[count]} DR: ${_pvol_dr_s[count]}${_vs_perf_suffix}\n"
+					pure_output+="${status_ok} - Volume ${array_name}/${_vname}: Data: ${_pvol_pct[count]}% Provisioned: ${_pvol_prov_h[count]} Unique: ${_pvol_uniq_h[count]} Physical: ${_pvol_phys_h[count]} Snapshots: ${_pvol_snap_h[count]} DR: ${_pvol_dr_s[count]}${_vs_perf_suffix}\n"
 				fi
 				;;
 			esac
 		done
-		unset _pvol_name _pvol_safe _pvol_prov _pvol_phys _pvol_dr _pvol_snap \
-		      _pvol_prov_h _pvol_phys_h _pvol_snap_h _pvol_dr_s _pvol_pct _pvol_state \
+		unset _pvol_name _pvol_safe _pvol_prov _pvol_phys _pvol_uniq _pvol_dr _pvol_snap \
+		      _pvol_prov_h _pvol_phys_h _pvol_uniq_h _pvol_snap_h _pvol_dr_s _pvol_pct _pvol_state \
 		      _pvol_riops _pvol_wiops _pvol_rbw _pvol_wbw _pvol_rlat _pvol_wlat \
 		      _pvol_tiops _pvol_rbw_h _pvol_wbw_h _pvol_rlat_ms _pvol_wlat_ms \
 		      _vol_bl_map _vol_sel_map
